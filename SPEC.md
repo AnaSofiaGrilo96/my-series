@@ -1,7 +1,7 @@
 # MySeries — especificação funcional
 
 Documento de referência do que a app faz hoje. Atualizar sempre que o comportamento mudar
-(é daqui que se parte em cada nova alteração). Última revisão: 2026-10-19.
+(é daqui que se parte em cada nova alteração). Última revisão: 2026-12-23.
 
 ## 1. Objetivo e contexto
 - App pessoal, de um único utilizador, para gerir séries: o que já viu, o que está a ver, o que vai estrear.
@@ -17,15 +17,18 @@ Documento de referência do que a app faz hoje. Atualizar sempre que o comportam
 - Supabase JS v2; sessão por email + palavra-passe. RLS: tudo permitido a `authenticated`, nada a anónimos.
 - TMDB API v3 com *API Read Access Token* (Bearer). Imagens: poster `w342`, backdrop `w780`, still `w300`.
 - TVmaze API (sem chave, ~20 pedidos/10 s — o `TvmazeService` espaça os pedidos 550 ms e repete após 429): `lookup/shows?imdb=|thetvdb=`
-  para encontrar a série a partir dos ids externos do TMDB, e `shows/{id}/episodes` para o `airstamp` (instante com fuso do canal).
+  para encontrar a série a partir dos ids externos do TMDB, e `shows/{id}/episodes` para o `airstamp` (instante com fuso do canal) e, como segunda fonte,
+  o título do episódio (§6).
 - Deploy: push em `main` → GitHub Actions escreve `environment.ts` a partir dos *secrets* (`SUPABASE_URL`,
-  `SUPABASE_ANON_KEY`, `TMDB_TOKEN`), `ng build --base-href /<repo>/`, copia `index.html` → `404.html`, publica em GitHub Pages.
+  `SUPABASE_ANON_KEY`, `TMDB_TOKEN`, `VAPID_PUBLIC_KEY`), `ng build --base-href /<repo>/`, copia `index.html` → `404.html`, publica em GitHub Pages.
 - Identidade: ícone "ecrã com visto" (fundo amarelo `#ffd400`, televisor preto com ✓ amarelo), fonte em `public/icons/icon.svg`;
   PNGs 72–512 (maskable) + `apple-touch-icon.png` (180) + `favicon.ico` gerados a partir dele. Manifest: nome "MySeries", `theme_color`/`background_color` pretos, retrato.
 - Local: `npm start` (`ng serve`); `src/environments/environment.ts` preenchido a partir do `environment.example.ts` (ignorado pelo git).
 - Notificações: Web Push com chaves VAPID (pública em `environment.vapidPublicKey` / secret `VAPID_PUBLIC_KEY`; privada só nos secrets da Edge Function).
   Edge Function `supabase/functions/notify-releases` (Deno, `npm:web-push`) chamada pelo pg_cron + pg_net de 5 em 5 min com `Authorization: Bearer CRON_SECRET`
-  (deploy com `--no-verify-jwt`). Instalação passo a passo no README.
+  (deploy com `--no-verify-jwt`). A função precisa de quatro segredos: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e `CRON_SECRET`; o par de chaves
+  está guardado em `local/vapid-keys.txt` (fora do repo). A chave pública tem de ser a mesma nos três sítios (função, secret do GitHub, `environment.ts`).
+  Instalação passo a passo no README.
 
 ## 3. Modelo de dados (Supabase, `supabase/schema.sql`)
 | Tabela | Chave | Campos relevantes |
@@ -98,6 +101,9 @@ Ao abrir qualquer página, se a biblioteca ainda não carregou, `loadAll()`; na 
    Se não houver nada por ver: "Tudo visto".
    O ✓ marca o episódio como visto (`watched_at = agora`) e recarrega next/histórico/stats.
 
+Se a sincronização ao abrir tiver erros (§6), aparece por baixo das abas uma faixa vermelha "A sincronização teve erros — …" com o primeiro erro
+(`LibraryService.syncError`); desaparece na abertura seguinte que corra bem.
+
 **Brevemente**
 Todos os episódios ainda não lançados (`release_at > agora`) das séries seguidas, até 200, agrupados pelo dia **em hora de Lisboa**
 ("quinta-feira, 29 de outubro"), do mais próximo para o mais distante; cada cartão mostra sempre a hora de Lisboa no formato `02:00h`
@@ -105,7 +111,7 @@ Todos os episódios ainda não lançados (`release_at > agora`) das séries segu
 mudança de hora (UTC ↔ UTC+1) é automática e as horas são sempre as de Lisboa mesmo com o telemóvel noutro fuso. Ao mudar para esta aba o scroll vai ao topo.
 O ✓ também existe (marca como visto). Vazio: "Nada agendado".
 
-**Cartão de episódio** (`app-episode-card`): poster da **temporada** do episódio (`season_posters`, senão o da série), nome da série em *pill* (link para a página da série), `Sxx | Exx` (+N), título, botão ✓.
+**Cartão de episódio** (`app-episode-card`): poster da **temporada** do episódio (`season_posters`, senão o da série), nome da série em *pill* (link para a página da série), `Sxx | Exx` (+N), título (só quando o episódio tem um — §6), botão ✓.
 O ✓ responde de imediato (estado otimista + vibração curta no Android + animação *pop*); a lista real atualiza quando o servidor responder.
 
 ### 5.4 Explorar (`/explorar`)
@@ -114,11 +120,12 @@ Grelha 3 colunas de posters com nome; ✓ verde se a série já está a ser segu
 
 ### 5.5 Página da série (`/serie/:id`)
 - Hero com backdrop, nome, ano, estado traduzido (Em emissão / Terminada / Cancelada / Em produção / Planeada) e canais.
-- Ações: se não está na biblioteca, **+ Seguir série** (`addShow`: grava série + todos os episódios de todas as temporadas e abre a aba Episódios);
+- Ações: se não está na biblioteca, **+ Seguir série** (`addShow`: grava série + todos os episódios de todas as temporadas e abre a aba Episódios;
+  se a gravação falhar mostra um `alert` com o erro);
   se está, **A seguir ✓ / Seguir** (toggle `followed`) e **Remover**.
 - Abas **Sobre** (géneros, duração, sinopse) e **Episódios** (só se a série está na biblioteca): acordeão por temporada, cada cabeçalho com
   poster da temporada (TMDB, em runtime, não guardado), "Temporada N", `vistos/emitidos` (+ "N por estrear") e seta que roda ao abrir;
-  cada episódio em linha larga com imagem (`still_path`), código `S01 E01` em amarelo, título por baixo e data com hora de Lisboa
+  cada episódio em linha larga com imagem (`still_path`), código `S01 E01` em amarelo, título por baixo (só quando existe) e data com hora de Lisboa
   (`29 out 2026 · 21:00h`; `00:00h` quando a hora não é conhecida); episódios ainda não lançados (`release_at` no futuro) a 45% e sem ✓.
   Cada temporada com episódios emitidos tem o seu próprio ✓ no cabeçalho: verde quando todos os emitidos estão vistos; tocar marca
   todos os emitidos dessa temporada (só dessa) como vistos, ou desmarca todos se já estava completa (`setSeasonWatched`, otimista, confetis ao marcar).
@@ -153,9 +160,13 @@ por episódio — título = nome da série, corpo `S03 E04 já saiu — Título`
 tocar abre `/series` (`navigateLastFocusedOrOpen`). Depois marca `notified_at` **só nos episódios que chegaram a pelo menos um dispositivo** — sem subscrições
 ou com todos os envios falhados o episódio fica por notificar e volta a tentar na corrida seguinte (dentro da janela de 24 h) — e apaga subscrições que respondam 404/410 (expiradas).
 Episódios vistos antes de a função correr não são notificados. A janela de 24 h evita avalanches se a função estiver parada algum tempo.
+A função só conhece os episódios que estão na BD, e quem os lá põe é a sincronização da app (§6): um episódio anunciado depois da última vez que a app
+foi aberta só é notificado se a app for aberta entretanto.
 A resposta JSON (`episodes, devices, sent, notified, removed, errors`) fica em `net._http_response` e serve de diagnóstico; secrets em falta ou erros de leitura
 devolvem 500 com `error`. Body `{"test": true}` envia uma notificação de teste a todos os dispositivos sem tocar nos episódios. O pg_cron chama com timeout de 30 s.
 Diagnóstico numa única query em `supabase/diagnostico-notificacoes.sql` e teste de envio em `supabase/testar-notificacoes.sql` (lê url/secret do `cron.job`); ver README.
+No painel do Supabase vê-se o mesmo sem SQL: Edge Functions → `notify-releases` → Logs (código de cada chamada), Edge Functions → Secrets (os quatro nomes)
+e Integrations → Cron (agendamento e última execução).
 
 ## 6. Sincronização com o TMDB e TVmaze (`syncFollowed`)
 Ao abrir a página Séries: para cada série seguida cujo `status` não seja Ended/Canceled e com `last_synced_at` há mais de
@@ -185,13 +196,19 @@ Depois da sincronização normal, `fixGenericNames` procura episódios ainda gra
 terminada ou não), volta a pedir essas séries inteiras e grava-as por `saveEpisodes` (resolve ids trocados) sem tocar em `air_at`; o que já não existir no TMDB
 fica sem nome. Uma vez corrigido tudo, é só uma leitura vazia a cada abertura.
 
-## 7. Constantes afináveis (`src/app/core/library.service.ts`)
-`SYNC_HOURS = 12`, `RECENT_DAYS = 30`, `CURRENT_AIR_DAYS = 90`, `CURRENT_MAX_REMAINING = 3`, `MIGRATION_DATE = '2026-10-09'`.
+## 7. Constantes afináveis
+Em `src/app/core/library.service.ts`: `SYNC_HOURS = 12` (séries seguidas em emissão), `RECORD_REFRESH_DAYS = 7` (ficha das restantes), `RECENT_DAYS = 30`,
+`CURRENT_AIR_DAYS = 90`, `CURRENT_MAX_REMAINING = 3`, `MIGRATION_DATE = '2026-10-09'`, `RELEASE_CHECK_MAX_MS` (1 h, verificação de lançamentos com a app aberta),
+`NAME_FIX_MAX_ROUNDS = 30` e `PAGE_ROWS = 1000` (correção dos nomes genéricos), `PARKED = -1 000 000` (número provisório na troca de ids).
+Em `tmdb.service.ts`: `NAME_FALLBACK_LANGUAGE = 'en-US'`. Em `tvmaze.service.ts`: `MIN_GAP_MS = 550`. Em `shared/episode-name.ts`: `GENERIC_EPISODE_NAME`.
+Na Edge Function: `APP_PATH = '/my-series/'`; a janela de 24 h está na vista `releases_to_notify`.
 
 ## 8. Ideias em aberto (não implementadas)
 - Toggle manual "a acompanhar" por série, caso a divisão automática da Lista para ver não bata certo.
 - Barra de estado também na grelha do Explorar.
 - Botão para forçar atualização de uma série a partir do TMDB na página da série.
+- Trocar o `CRON_SECRET` por um valor aleatório longo (o atual é fácil de adivinhar): mudar o secret da função e o `command` do trabalho no pg_cron.
+- Sincronizar episódios no servidor (Edge Function agendada) para as notificações não dependerem de a app ser aberta.
 
 ## 9. Histórico de alterações
 - 2026-10-08 — Projeto criado; importação inicial do histórico.
