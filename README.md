@@ -35,13 +35,17 @@ Dados próprios no Supabase; metadados, pesquisa e episódios vêm do TMDB; a ho
   O cartão no Perfil só diz "Ativas" quando a subscrição ficou mesmo guardada no Supabase; se a gravação falhar mostra o erro.
 
 ## Instalar as notificações (uma vez)
-1. Gerar as chaves VAPID: `npx web-push generate-vapid-keys`.
+1. Chaves VAPID: estão em `local/vapid-keys.txt` (fora do repo), já no formato `NOME=valor`. Para gerar um par novo: `npx web-push generate-vapid-keys`.
 2. Secrets no GitHub (Settings → Secrets → Actions): `VAPID_PUBLIC_KEY` (a chave pública). Localmente, a mesma em `environment.ts` (`vapidPublicKey`).
-3. Supabase CLI (`npm i -g supabase`, `supabase login`, `supabase link --project-ref <PROJECT_REF>`), depois:
+3. A função precisa de **quatro** segredos — `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (um `mailto:` ou o URL da app) e `CRON_SECRET`.
+   No painel do Supabase (Edge Functions → Secrets) pode colar-se o conteúdo de `local/vapid-keys.txt` de uma vez; ou pelo CLI:
    ```
-   supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:o-teu-email CRON_SECRET=<uma string aleatória longa>
+   supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=https://... CRON_SECRET=<uma string aleatória longa>
    supabase functions deploy notify-releases --no-verify-jwt
    ```
+   Confirmar na lista de segredos que ficaram os quatro: de 19/10 a 23/12/2026 faltaram a chave privada e o subject e a função respondia sempre 500.
+   Trocar de par de chaves: mudar os três sítios (Supabase, GitHub, `environment.ts`) e publicar; cada dispositivo renova a subscrição sozinho ao abrir a app
+   (`PushService.renew`), porque uma subscrição só aceita envios assinados com a chave com que foi criada.
 4. SQL Editor: correr `supabase/2026-10-19-notificacoes.sql` e depois `supabase/2026-10-19-notificacoes-cron.sql` (substituir `<PROJECT_REF>` e `<CRON_SECRET>`).
 5. Na app (versão publicada, no telemóvel): Perfil → Notificações → **Ativar** e aceitar a permissão. No iPhone a app tem de estar instalada no ecrã inicial.
 6. Testar sem esperar por um lançamento: correr `supabase/testar-notificacoes.sql` no SQL Editor (vai buscar o URL e o secret ao trabalho do cron, não há nada a

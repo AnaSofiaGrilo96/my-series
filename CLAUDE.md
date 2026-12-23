@@ -33,6 +33,8 @@
 - Não assumir que um SQL foi corrido: a BD real pode não ter o que está em `schema.sql`. Quando algo "não grava", ver os pedidos reais na app publicada
   (painel do navegador do Cowork, com a Ana a fazer login) antes de mexer no código — o `tsc` passar não prova nada sobre a BD nem sobre o TMDB.
 - O TMDB troca ids de episódios de posição e devolve "Episódio N" quando não há título em pt-PT: gravar episódios sempre por `saveEpisodes`/`tmdb.episodes`.
+- Notificações: as chaves VAPID vivem em `local/vapid-keys.txt`; a função precisa de 4 segredos (ver README). Diagnóstico = ver no painel do Supabase
+  (Edge Functions → Logs/Secrets, Integrations → Cron, `net._http_response`) com a Ana a fazer login no navegador do Cowork, não pedir-lhe SQL às cegas.
 - Temporada 0 (especiais) fica sempre fora de listas e contagens.
 - Edge Functions em `supabase/functions/<nome>/index.ts` (Deno); o deploy é feito pela Ana com o Supabase CLI — dar sempre o comando. Secrets da função
   nunca no repo nem no `environment.ts` (só a chave VAPID pública vai para o `environment`).

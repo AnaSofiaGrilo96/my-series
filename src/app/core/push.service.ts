@@ -21,7 +21,28 @@ export class PushService {
 
   constructor() {
     // Ao abrir a app, uma subscrição existente é reenviada (upsert) — se falhar, o cartão no Perfil mostra o erro e volta a oferecer "Ativar"
-    if (this.supported) this.swPush.subscription.subscribe(sub => { if (sub) this.save(sub).then(ok => this.enabled.set(ok)); else this.enabled.set(false); });
+    if (this.supported) this.swPush.subscription.subscribe(sub => {
+      if (!sub) this.enabled.set(false);
+      else if (this.madeWithCurrentKey(sub)) this.save(sub).then(ok => this.enabled.set(ok));
+      else this.renew(sub);
+    });
+  }
+
+  /** A subscrição foi criada com a chave VAPID que a app tem agora? (Uma subscrição só aceita envios assinados com a chave com que foi criada.) */
+  private madeWithCurrentKey(sub: PushSubscription) {
+    const used = sub.options?.applicationServerKey;
+    if (!used) return true;   // o browser não diz: assume-se que sim
+    const a = new Uint8Array(used), b = keyBytes(environment.vapidPublicKey);
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  /** A chave VAPID mudou desde que este dispositivo subscreveu: a subscrição antiga deixou de servir. Apaga-a e subscreve de novo com a chave atual —
+   *  sem pedir nada, porque a permissão já está dada. A subscrição nova volta a passar pelo `subscribe` do construtor, que a guarda. */
+  private async renew(old: PushSubscription) {
+    try {
+      await this.sb.from('push_subscriptions').delete().eq('endpoint', old.endpoint);
+      await this.swPush.unsubscribe();
+      await this.swPush.requestSubscription({ serverPublicKey: environment.vapidPublicKey });
+    } catch (err) { this.enabled.set(false); this.error.set(`Não foi possível renovar a subscrição: ${msg(err)}`); }
   }
 
   async enable() {
@@ -55,4 +76,6 @@ export class PushService {
   }
 }
 
+/** Chave pública VAPID (base64url) em bytes, para comparar com a da subscrição. */
+const keyBytes = (b64url: string) => Uint8Array.from(atob(b64url.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const msg = (err: unknown) => err instanceof Error ? err.message : String(err);

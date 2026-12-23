@@ -131,6 +131,8 @@ Grelha 3 colunas de posters com nome; ✓ verde se a série já está a ser segu
   Se a permissão foi bloqueada no browser, mostra "Bloqueadas nas definições do browser" e o botão fica desativado. Ao abrir a app, uma subscrição existente é reenviada (upsert).
   `enabled` só fica true quando o upsert em `push_subscriptions` correu bem ("Ativas neste dispositivo"); se falhar, o cartão mostra o erro a vermelho (`PushService.error`)
   e volta a oferecer Ativar — assim nunca parece ativo sem a Edge Function conhecer o dispositivo.
+  Se a subscrição existente foi criada com outra chave VAPID (`options.applicationServerKey` ≠ `environment.vapidPublicKey`, depois de uma troca de chaves),
+  a app apaga-a e subscreve de novo com a chave atual ao abrir, sem pedir nada (`PushService.renew`).
 - Tempo total a ver séries (`d h m` a partir de `minutes_watched`) em cartão amarelo.
 - Seis estatísticas: episódios vistos, séries a seguir, séries completas, terminadas, canceladas, episódios por ver (soma de `remaining`).
 - **As minhas séries**: grelha de todas as séries da biblioteca com o poster mais recente de cada uma (última temporada com poster; senão o da série), cada poster com **barra de 4 px no topo** na cor do estado (§4),
@@ -219,3 +221,5 @@ fica sem nome. Uma vez corrigido tudo, é só uma leitura vazia a cada abertura.
   ids no TMDB. Erros visíveis (`ok()`, `syncError`), `saveEpisodes` resolve trocas de ids, TVmaze como segunda fonte do título. Correr `2026-10-09-season-posters.sql`.
 - 2026-11-17 — Perfil → As minhas séries mostra o poster mais recente de cada série (o da última temporada com poster, `LibraryService.latestPoster`);
   a ficha das séries terminadas/não seguidas passa a ser atualizada de 7 em 7 dias. Sem alterações ao schema.
+- 2026-12-23 — Notificações: a causa de nunca terem chegado era a função não ter os segredos `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` (respondia 500 a todas as
+  chamadas do cron). Par de chaves novo (guardado em `local/vapid-keys.txt`), renovação automática da subscrição quando a chave muda, cron com timeout de 30 s.
